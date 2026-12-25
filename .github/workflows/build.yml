@@ -113,6 +113,7 @@ jobs:
           import android.content.pm.PackageManager
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
           import android.media.projection.MediaProjectionManager
           import android.net.Uri
           import android.os.Build
@@ -222,6 +223,56 @@ jobs:
                   root.addView(e)
               }
 
+              private fun choiceRow(root: LinearLayout, title: String, options: Array<String>, key: String, def: Int) {
+                  val tv = TextView(this)
+                  tv.text = title
+                  tv.setTextColor(Color.parseColor("#D1D5DB"))
+                  tv.textSize = 14f
+                  tv.setPadding(0, dp(12), 0, dp(4))
+                  root.addView(tv)
+
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  val rowLp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  root.addView(row, rowLp)
+
+                  val buttons = ArrayList<Button>()
+                  var selected = sp.getInt(key, def)
+
+                  fun refresh() {
+                      for (i in buttons.indices) {
+                          val b = buttons[i]
+                          val isSel = i == selected
+                          val bg = GradientDrawable()
+                          bg.shape = GradientDrawable.RECTANGLE
+                          bg.cornerRadius = dp(10).toFloat()
+                          bg.setColor(if (isSel) Color.parseColor("#1565C0") else Color.parseColor("#ECEFF4"))
+                          b.background = bg
+                          b.setTextColor(if (isSel) Color.WHITE else Color.parseColor("#111827"))
+                      }
+                  }
+
+                  for (i in options.indices) {
+                      val b = Button(this)
+                      b.text = options[i]
+                      b.isAllCaps = false
+                      b.textSize = 13f
+                      b.gravity = Gravity.CENTER
+                      b.setPadding(dp(2), 0, dp(2), 0)
+                      val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+                      lp.setMargins(dp(3), 0, dp(3), 0)
+                      b.layoutParams = lp
+                      b.setOnClickListener {
+                          selected = i
+                          sp.edit().putInt(key, i).apply()
+                          refresh()
+                      }
+                      buttons.add(b)
+                      row.addView(b)
+                  }
+                  refresh()
+              }
+
               override fun onCreate(s: Bundle?) {
                   super.onCreate(s)
                   sp = getSharedPreferences("d", 0)
@@ -270,6 +321,20 @@ jobs:
                   root.addView(btn("Xem vùng quét (5 giây)") { previewBox() })
                   root.addView(label("Vị trí bản dịch"))
                   root.addView(spinner(arrayOf("Ngay trên vùng quét", "Đầu màn hình"), "pos"))
+
+                  val dispTitle = TextView(this)
+                  dispTitle.text = "Hiển thị phụ đề"
+                  dispTitle.textSize = 18f
+                  dispTitle.setTextColor(Color.WHITE)
+                  dispTitle.setPadding(0, dp(20), 0, dp(4))
+                  root.addView(dispTitle)
+
+                  choiceRow(root, "Font chữ", arrayOf("Mặc định", "Không chân", "Có chân", "Đậm"), "font", 0)
+                  choiceRow(root, "Màu chữ", arrayOf("Trắng", "Vàng", "Xanh nhạt"), "color", 2)
+                  choiceRow(root, "Viền chữ đen", arrayOf("Bật", "Tắt"), "stroke", 0)
+                  choiceRow(root, "Nền sau chữ", arrayOf("Bật", "Tắt"), "bg", 1)
+                  choiceRow(root, "Song ngữ (câu gốc nhỏ phía trên bản dịch)", arrayOf("Bật", "Tắt"), "bilingual", 1)
+
                   root.addView(label("Bước 4: Bắt đầu"))
                   root.addView(btn("▶ Bắt đầu dịch") { start() })
                   root.addView(btn("■ Dừng") {
@@ -393,6 +458,8 @@ jobs:
           import android.graphics.Bitmap
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.graphics.drawable.Icon
           import android.hardware.display.DisplayManager
           import android.hardware.display.VirtualDisplay
@@ -407,10 +474,17 @@ jobs:
           import android.os.Handler
           import android.os.IBinder
           import android.os.Looper
+          import android.text.SpannableStringBuilder
+          import android.text.Spanned
+          import android.text.style.ForegroundColorSpan
+          import android.text.style.RelativeSizeSpan
           import android.util.DisplayMetrics
           import android.view.Gravity
+          import android.view.MotionEvent
           import android.view.View
+          import android.view.ViewConfiguration
           import android.view.WindowManager
+          import android.widget.FrameLayout
           import android.widget.TextView
           import android.widget.Toast
           import com.google.mlkit.nl.languageid.LanguageIdentification
@@ -441,6 +515,7 @@ jobs:
               private var ir: ImageReader? = null
               private var rec: TextRecognizer? = null
               private var ov: TextView? = null
+              private var fab: View? = null
               private lateinit var wm: WindowManager
               private val translators = HashMap<String, Translator>()
               private var w = 0
@@ -457,6 +532,8 @@ jobs:
               private var busy = false
               @Volatile
               private var running = false
+              @Volatile
+              private var translating = true
               private var mode = 0
               private var apiBase = "https://api.openai.com/v1"
               private var apiKey = ""
@@ -465,9 +542,19 @@ jobs:
               private var chunk = 6
               private var prov = 0
               private var tgtIdx = 0
+              private var fontStyle = 0
+              private var textColorIdx = 2
+              private var strokeOn = true
+              private var bgOn = false
+              private var bilingual = false
               private var audio: AudioRecord? = null
               private val exec = Executors.newSingleThreadExecutor()
-              private val hideR = Runnable { show("") }
+              private val hideR = Runnable {
+                  show("")
+                  Unit
+              }
+
+              private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
 
               override fun onBind(i: Intent?): IBinder? = null
 
@@ -527,6 +614,11 @@ jobs:
                   chunk = sp.getInt("chunk", 6)
                   prov = sp.getInt("prov", 0)
                   tgtIdx = sp.getInt("tgt", 0)
+                  fontStyle = sp.getInt("font", 0)
+                  textColorIdx = sp.getInt("color", 2)
+                  strokeOn = sp.getInt("stroke", 0) == 0
+                  bgOn = sp.getInt("bg", 1) == 0
+                  bilingual = sp.getInt("bilingual", 1) == 0
                   if (prov == 1) {
                       if (!apiBase.contains("googleapis")) apiBase = "https://generativelanguage.googleapis.com/v1beta"
                       if (model == "whisper-1" || model.isEmpty()) model = "gemini-1.5-flash"
@@ -544,10 +636,12 @@ jobs:
                       ir = reader
                       vd = p.createVirtualDisplay("cap", w, hh, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, null)
                       makeOverlay()
+                      makeFab()
                       running = true
                       h.postDelayed(tick, 1000)
                   } else {
                       makeOverlay()
+                      makeFab()
                       running = true
                       startAudio()
                   }
@@ -563,15 +657,38 @@ jobs:
                   dpi = dm.densityDpi
               }
 
+              private fun applyTextStyle(t: TextView) {
+                  t.typeface = when (fontStyle) {
+                      1 -> Typeface.create("sans-serif", Typeface.NORMAL)
+                      2 -> Typeface.create("serif", Typeface.NORMAL)
+                      3 -> Typeface.create("sans-serif", Typeface.BOLD)
+                      else -> Typeface.DEFAULT
+                  }
+                  t.setTextColor(when (textColorIdx) {
+                      1 -> Color.YELLOW
+                      2 -> Color.parseColor("#90CAF9")
+                      else -> Color.WHITE
+                  })
+                  if (strokeOn) {
+                      t.setShadowLayer(5f, 0f, 0f, Color.BLACK)
+                  } else {
+                      t.clearShadowLayer()
+                  }
+                  if (bgOn) {
+                      t.setBackgroundColor(0xCC000000.toInt())
+                  } else {
+                      t.background = null
+                  }
+              }
+
               private fun makeOverlay() {
                   val t = TextView(this)
-                  t.setTextColor(Color.WHITE)
                   t.textSize = sz.toFloat()
-                  t.setBackgroundColor(0xCC000000.toInt())
                   t.setPadding(24, 10, 24, 10)
                   t.gravity = Gravity.CENTER
-                  t.maxLines = 4
+                  t.maxLines = 6
                   t.visibility = View.GONE
+                  applyTextStyle(t)
                   ov = t
                   val lp = WindowManager.LayoutParams(
                       WindowManager.LayoutParams.MATCH_PARENT,
@@ -582,6 +699,107 @@ jobs:
                   )
                   place(lp)
                   wm.addView(t, lp)
+              }
+
+              private fun makeFab() {
+                  val size = dp(56)
+                  val container = FrameLayout(this)
+                  val bg = GradientDrawable().apply {
+                      shape = GradientDrawable.OVAL
+                      setColor(Color.WHITE)
+                      setStroke(dp(1), 0xFFE0E0E0.toInt())
+                  }
+                  container.background = bg
+                  container.elevation = dp(6).toFloat()
+
+                  val iconBox = TextView(this)
+                  val boxSize = dp(30)
+                  val boxBg = GradientDrawable().apply {
+                      shape = GradientDrawable.RECTANGLE
+                      cornerRadius = dp(6).toFloat()
+                      setColor(Color.WHITE)
+                      setStroke(dp(2), 0xFF00C853.toInt())
+                  }
+                  iconBox.background = boxBg
+                  iconBox.text = "A"
+                  iconBox.textSize = 16f
+                  iconBox.setTextColor(0xFF00C853.toInt())
+                  iconBox.typeface = Typeface.DEFAULT_BOLD
+                  iconBox.gravity = Gravity.CENTER
+                  val lpBox = FrameLayout.LayoutParams(boxSize, boxSize, Gravity.CENTER)
+                  container.addView(iconBox, lpBox)
+
+                  val lp = WindowManager.LayoutParams(
+                      size, size,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP or Gravity.START
+                  lp.x = Math.max(0, w - size - dp(12))
+                  lp.y = Math.max(dp(80), hh / 3)
+                  fab = container
+                  wm.addView(container, lp)
+                  updateFabState()
+
+                  val slop = ViewConfiguration.get(this).scaledTouchSlop
+                  var downX = 0f
+                  var downY = 0f
+                  var startX = 0
+                  var startY = 0
+                  var moved = false
+                  container.setOnTouchListener { v, ev ->
+                      when (ev.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              downX = ev.rawX
+                              downY = ev.rawY
+                              startX = lp.x
+                              startY = lp.y
+                              moved = false
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = ev.rawX - downX
+                              val dy = ev.rawY - downY
+                              if (Math.abs(dx) > slop || Math.abs(dy) > slop) moved = true
+                              if (moved) {
+                                  lp.x = (startX + dx).toInt().coerceIn(0, Math.max(0, w - size))
+                                  lp.y = (startY + dy).toInt().coerceIn(0, Math.max(0, hh - size))
+                                  wm.updateViewLayout(v, lp)
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (!moved) toggleTranslate()
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+              }
+
+              private fun updateFabState() {
+                  val box = (fab as? FrameLayout)?.getChildAt(0) as? TextView ?: return
+                  val color = if (translating) 0xFF00C853.toInt() else 0xFF9E9E9E.toInt()
+                  val bg = GradientDrawable().apply {
+                      shape = GradientDrawable.RECTANGLE
+                      cornerRadius = dp(6).toFloat()
+                      setColor(Color.WHITE)
+                      setStroke(dp(2), color)
+                  }
+                  box.background = bg
+                  box.setTextColor(color)
+                  fab?.alpha = if (translating) 1f else 0.6f
+              }
+
+              private fun toggleTranslate() {
+                  translating = !translating
+                  if (!translating) {
+                      show("")
+                      last = ""
+                  }
+                  updateFabState()
+                  toast(if (translating) "Đã bật dịch" else "Đã tắt dịch")
               }
 
               private fun place(lp: WindowManager.LayoutParams) {
@@ -628,7 +846,7 @@ jobs:
               }
 
               private fun grab() {
-                  if (busy) return
+                  if (busy || !translating) return
                   ensureSize()
                   val img = ir?.acquireLatestImage() ?: return
                   val pl = img.planes[0]
@@ -658,6 +876,10 @@ jobs:
               }
 
               private fun onText(t: String) {
+                  if (!translating) {
+                      busy = false
+                      return
+                  }
                   if (t.length < 2) {
                       empty++
                       if (empty >= 3) {
@@ -682,7 +904,7 @@ jobs:
                   }
                   if (fixed.isNotEmpty()) {
                       trText(t, fixed) { o ->
-                          show(o)
+                          show(o, t)
                           busy = false
                           Unit
                       }
@@ -690,7 +912,7 @@ jobs:
                       LanguageIdentification.getClient().identifyLanguage(t)
                           .addOnSuccessListener { c ->
                               trText(t, if (c == "und") "en" else c) { o ->
-                                  show(o)
+                                  show(o, t)
                                   busy = false
                                   Unit
                               }
@@ -698,7 +920,7 @@ jobs:
                           }
                           .addOnFailureListener {
                               trText(t, "en") { o ->
-                                  show(o)
+                                  show(o, t)
                                   busy = false
                                   Unit
                               }
@@ -802,6 +1024,12 @@ jobs:
                               }
                               continue
                           }
+                          if (!translating) {
+                              pcm.reset()
+                              energy = 0
+                              cnt = 0
+                              continue
+                          }
                           var i = 0
                           while (i + 5 < n) {
                               val sm = (buf[i] + buf[i + 1] + buf[i + 2] + buf[i + 3] + buf[i + 4] + buf[i + 5]) / 6
@@ -844,11 +1072,12 @@ jobs:
               }
 
               private fun sendChunk(pcm: ByteArray) {
+                  if (!translating) return
                   try {
                       if (prov == 1) {
                           val r = gemini(pcm)
                           if (!r.isNullOrBlank()) h.post {
-                              show(r)
+                              show(r, "")
                               h.removeCallbacks(hideR)
                               h.postDelayed(hideR, chunk * 1000L + 3000L)
                               Unit
@@ -945,7 +1174,7 @@ jobs:
 
               private fun onAudioText(t: String) {
                   val done: (String) -> Unit = { o ->
-                      show(o)
+                      show(o, t)
                       h.removeCallbacks(hideR)
                       h.postDelayed(hideR, chunk * 1000L + 3000L)
                       Unit
@@ -965,14 +1194,23 @@ jobs:
                   }
               }
 
-              private fun show(s: String) {
+              private fun show(s: String, orig: String = "") {
                   val t = ov ?: return
                   if (s.isEmpty()) {
                       t.visibility = View.GONE
-                  } else {
-                      t.text = s
-                      t.visibility = View.VISIBLE
+                      return
                   }
+                  val ssb = SpannableStringBuilder()
+                  if (bilingual && orig.isNotEmpty()) {
+                      val st = ssb.length
+                      ssb.append(orig)
+                      ssb.setSpan(RelativeSizeSpan(0.65f), st, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                      ssb.setSpan(ForegroundColorSpan(0xFFE0E0E0.toInt()), st, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                      ssb.append("\n")
+                  }
+                  ssb.append(s)
+                  t.text = ssb
+                  t.visibility = View.VISIBLE
               }
 
               override fun onDestroy() {
@@ -980,6 +1218,10 @@ jobs:
                   h.removeCallbacksAndMessages(null)
                   try {
                       ov?.let { wm.removeView(it) }
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      fab?.let { wm.removeView(it) }
                   } catch (e: Exception) {
                   }
                   try {
