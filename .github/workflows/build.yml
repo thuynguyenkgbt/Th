@@ -110,6 +110,7 @@ jobs:
           import android.app.Activity
           import android.content.Context
           import android.content.Intent
+          import android.content.pm.PackageManager
           import android.graphics.Color
           import android.graphics.PixelFormat
           import android.media.projection.MediaProjectionManager
@@ -248,7 +249,7 @@ jobs:
                       startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName)))
                   })
                   root.addView(label("Bước 2: Chữ phụ đề trên video là"))
-                  root.addView(spinner(arrayOf("Chữ Latin (Anh, Pháp, Đức...)", "Chữ Trung", "Chữ Nhật", "Chữ Hàn"), "script"))
+                  root.addView(spinner(arrayOf("Chữ Latin (Anh, Pháp, Đức...)", "Chữ Trung", "Chữ Nhật", "Chữ Hàn", "Tiếng Việt"), "script"))
                   root.addView(label("Dịch sang"))
                   root.addView(spinner(NAMES, "tgt"))
                   root.addView(btn("Tải gói dịch (cần mạng, lần đầu)") { downloadModels() })
@@ -299,6 +300,7 @@ jobs:
                       1 -> "zh"
                       2 -> "ja"
                       3 -> "ko"
+                      4 -> "vi"
                       else -> "en"
                   }
                   if (src == tg) {
@@ -345,6 +347,19 @@ jobs:
                   if (!Settings.canDrawOverlays(this)) {
                       toast("Hãy cấp quyền hiển thị trên ứng dụng khác trước")
                       return
+                  }
+                  val mode = sp.getInt("mode", 0)
+                  if (mode == 1) {
+                      if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 4)
+                          toast("Hãy cấp quyền Micro rồi bấm Bắt đầu lại")
+                          return
+                      }
+                      val ak = (sp.getString("ak", "") ?: "").trim()
+                      if (ak.isEmpty()) {
+                          toast("Chưa nhập khóa API cho chế độ nghe giọng nói")
+                          return
+                      }
                   }
                   val m = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                   startActivityForResult(m.createScreenCaptureIntent(), 2)
@@ -512,7 +527,10 @@ jobs:
                   chunk = sp.getInt("chunk", 6)
                   prov = sp.getInt("prov", 0)
                   tgtIdx = sp.getInt("tgt", 0)
-                  if (prov == 1 && !apiBase.contains("googleapis")) apiBase = "https://generativelanguage.googleapis.com/v1beta"
+                  if (prov == 1) {
+                      if (!apiBase.contains("googleapis")) apiBase = "https://generativelanguage.googleapis.com/v1beta"
+                      if (model == "whisper-1" || model.isEmpty()) model = "gemini-1.5-flash"
+                  }
                   rec = when (script) {
                       1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
                       2 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
@@ -659,6 +677,7 @@ jobs:
                       1 -> "zh"
                       2 -> "ja"
                       3 -> "ko"
+                      4 -> "vi"
                       else -> ""
                   }
                   if (fixed.isNotEmpty()) {
@@ -798,7 +817,7 @@ jobs:
                               val avg = if (cnt > 0) energy / cnt else 0L
                               energy = 0
                               cnt = 0
-                              if (avg > 150) exec.execute { sendChunk(bytes) }
+                              if (avg > 80) exec.execute { sendChunk(bytes) }
                           }
                       }
                   }.start()
