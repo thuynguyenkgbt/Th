@@ -58,7 +58,6 @@ jobs:
               }
               kotlinOptions {
                   jvmTarget = "17"
-                  freeCompilerArgs += listOf("-XXLanguage:+UnitConversionsOnArbitraryExpressions")
               }
           }
 
@@ -631,10 +630,12 @@ jobs:
                       .addOnSuccessListener { r ->
                           crop.recycle()
                           onText(r.text.replace("\n", " ").trim())
+                          Unit
                       }
                       .addOnFailureListener {
                           crop.recycle()
                           busy = false
+                          Unit
                       }
               }
 
@@ -664,6 +665,7 @@ jobs:
                       trText(t, fixed) { o ->
                           show(o)
                           busy = false
+                          Unit
                       }
                   } else {
                       LanguageIdentification.getClient().identifyLanguage(t)
@@ -671,13 +673,17 @@ jobs:
                               trText(t, if (c == "und") "en" else c) { o ->
                                   show(o)
                                   busy = false
+                                  Unit
                               }
+                              Unit
                           }
                           .addOnFailureListener {
                               trText(t, "en") { o ->
                                   show(o)
                                   busy = false
+                                  Unit
                               }
+                              Unit
                           }
                   }
               }
@@ -699,15 +705,27 @@ jobs:
                   tr.downloadModelIfNeeded()
                       .addOnSuccessListener {
                           tr.translate(t)
-                              .addOnSuccessListener { o -> cb(o) }
-                              .addOnFailureListener { cb("") }
+                              .addOnSuccessListener { o ->
+                                  cb(o)
+                                  Unit
+                              }
+                              .addOnFailureListener {
+                                  cb("")
+                                  Unit
+                              }
+                          Unit
                       }
-                      .addOnFailureListener { cb("(Chưa tải được gói dịch, hãy bật mạng)") }
+                      .addOnFailureListener {
+                          cb("(Chưa tải được gói dịch, hãy bật mạng)")
+                          Unit
+                      }
               }
 
-              // ----- Nghe giọng nói: thu âm thanh đang phát, gửi lên dịch vụ nhận dạng (API tương thích OpenAI) -----
               private fun toast(t: String) {
-                  h.post { Toast.makeText(this, t, Toast.LENGTH_LONG).show() }
+                  h.post {
+                      Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+                      Unit
+                  }
               }
 
               private fun startAudio() {
@@ -814,21 +832,25 @@ jobs:
                               show(r)
                               h.removeCallbacks(hideR)
                               h.postDelayed(hideR, chunk * 1000L + 3000L)
+                              Unit
                           }
                       } else {
                           val text = transcribe(pcm)
-                          if (!text.isNullOrBlank()) h.post { onAudioText(text.trim()) }
+                          if (!text.isNullOrBlank()) h.post {
+                              onAudioText(text.trim())
+                              Unit
+                          }
                       }
                   } catch (e: Exception) {
                       h.post {
                           show("(Lỗi kết nối: " + (e.message ?: "") + ")")
                           h.removeCallbacks(hideR)
                           h.postDelayed(hideR, 4000)
+                          Unit
                       }
                   }
               }
 
-              // Gemini: gửi đoạn âm thanh (WAV) và nhờ mô hình dịch thẳng sang ngôn ngữ đích
               private fun gemini(pcm: ByteArray): String? {
                   val b64 = android.util.Base64.encodeToString(wavOf(pcm), android.util.Base64.NO_WRAP)
                   val lang = MainActivity.EN[tgtIdx]
@@ -853,6 +875,7 @@ jobs:
                           show("(Lỗi API " + code + ": kiểm tra khóa và tên mô hình)")
                           h.removeCallbacks(hideR)
                           h.postDelayed(hideR, 6000)
+                          Unit
                       }
                       return null
                   }
@@ -894,6 +917,7 @@ jobs:
                           show("(Lỗi API " + code + ")")
                           h.removeCallbacks(hideR)
                           h.postDelayed(hideR, 5000)
+                          Unit
                       }
                       return null
                   }
@@ -901,17 +925,24 @@ jobs:
               }
 
               private fun onAudioText(t: String) {
-                  val done = { o: String ->
+                  val done: (String) -> Unit = { o ->
                       show(o)
                       h.removeCallbacks(hideR)
                       h.postDelayed(hideR, chunk * 1000L + 3000L)
+                      Unit
                   }
                   if (langHint.isNotEmpty()) {
                       trText(t, langHint, done)
                   } else {
                       LanguageIdentification.getClient().identifyLanguage(t)
-                          .addOnSuccessListener { c -> trText(t, if (c == "und") "en" else c, done) }
-                          .addOnFailureListener { trText(t, "en", done) }
+                          .addOnSuccessListener { c ->
+                              trText(t, if (c == "und") "en" else c, done)
+                              Unit
+                          }
+                          .addOnFailureListener {
+                              trText(t, "en", done)
+                              Unit
+                          }
                   }
               }
 
