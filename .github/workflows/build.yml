@@ -672,7 +672,7 @@ jobs:
                   if (strokeOn) {
                       t.setShadowLayer(5f, 0f, 0f, Color.BLACK)
                   } else {
-                      t.clearShadowLayer()
+                      t.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                   }
                   if (bgOn) {
                       t.setBackgroundColor(0xCC000000.toInt())
